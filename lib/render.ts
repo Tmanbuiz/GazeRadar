@@ -6,7 +6,7 @@ import {validUrl} from './monitor.ts';
 import {readSource,type Renderer,type SourcePage} from './sources.ts';
 export type BrowserBinding={quickAction?:(action:string,options:Record<string,unknown>)=>Promise<Response>};
 export type RenderEnv={BROWSER?:BrowserBinding;RENDER_DAILY_LIMIT?:string};
-export type SourceReader=(url:string,category:string,options?:{render?:boolean})=>Promise<SourcePage>;
+export type SourceReader=(url:string,category:string,options?:{render?:boolean;robots?:boolean})=>Promise<SourcePage>;
 export const browserReady=(env:RenderEnv)=>typeof env.BROWSER?.quickAction==='function';
 export const renderLimit=(env:RenderEnv)=>Math.min(1000,Math.max(1,Math.floor(Number(env.RENDER_DAILY_LIMIT)||40)));
 
@@ -30,7 +30,7 @@ export function sourceReader(env:RenderEnv,db:D1Database,now=Date.now(),f:typeof
  const render=makeRenderer(env,db,now);
  return (url,category,options={})=>{
   if(options.render&&!render)throw new Error('JavaScript rendering is not enabled on this server. Turn off “Render JavaScript” for this watch, or enable the Browser Run binding.');
-  return readSource(url,category,f,{render:options.render?render:null});
+  return readSource(url,category,f,{render:options.render?render:null,robots:!!options.robots});
  };
 }
 
@@ -38,7 +38,7 @@ export function sourceReader(env:RenderEnv,db:D1Database,now=Date.now(),f:typeof
 export function sharedReader(read:SourceReader):SourceReader {
  const cache=new Map<string,Promise<SourcePage>>();
  return (url,category,options={})=>{
-  const key=`${category}|${options.render?1:0}|${url}`;
+  const key=`${category}|${options.render?1:0}|${options.robots?1:0}|${url}`;
   let p=cache.get(key);if(!p){p=read(url,category,options);cache.set(key,p);}
   return p;
  };

@@ -7,6 +7,7 @@ import {sharedReader,sourceReader,type RenderEnv,type SourceReader} from './rend
 import {jsonValue} from './preferences.ts';
 import {hit} from './login.ts';
 import {pruneEmbeddings} from './ai.ts';
+import {pruneCache} from './cache.ts';
 // Each run checks up to WATCHES_PER_RUN distinct sources; watches that share a URL share one fetch.
 export const WATCHES_PER_RUN=6,CHECK_CONCURRENCY=3,DUE_SCAN=40,QUEUE_GROUPS=40,QUEUE_LEASE=600000;
 export type QueueBinding={sendBatch(messages:{body:unknown}[]):Promise<unknown>};
@@ -32,7 +33,7 @@ export async function checkGroups(db:D1Database,groups:WatchRow[][],read:SourceR
 
 export async function runScheduled(db:D1Database,env:SchedulerEnv,now=Date.now(),deps:Deps={}) {
  await db.prepare("INSERT INTO throttle (key,count,window_start) VALUES ('scheduler:last_run',1,?) ON CONFLICT(key) DO UPDATE SET window_start=excluded.window_start").bind(now).run();
- const due=await db.prepare('SELECT * FROM watches WHERE active=1 AND next_check<=? AND (checked IS NULL OR checked<=?) AND (checking=0 OR checking<?) ORDER BY next_check ASC LIMIT ?').bind(now,now-60000,now-120000,DUE_SCAN).all<WatchRow>();
+ const due=await db.prepare('SELECT * FROM watches WHERE active=1 AND next_check<=? AND (checked IS NULL OR checked<=?) AND (checking=0 OR checking<?) AND options NOT LIKE \'%"inbox":true%\' AND options NOT LIKE \'%"manual":true%\' ORDER BY next_check ASC LIMIT ?').bind(now,now-60000,now-120000,DUE_SCAN).all<WatchRow>();
  const read=deps.read??sourceReader(env,db,now);
  let checked=0,failed=0,queued=0;
  if(env.CHECK_QUEUE){
@@ -44,7 +45,7 @@ export async function runScheduled(db:D1Database,env:SchedulerEnv,now=Date.now()
   }
  }else ({checked,failed}=await checkGroups(db,groupDue(due.results,WATCHES_PER_RUN),read,now));
  const reminders=await runReminders(db,now).catch(e=>{console.error('gazeradar.reminders.failure',e instanceof Error?e.message.slice(0,200):'unknown');return {followUps:0,deadlines:0};});
- if(await hit(db,'maintenance:embeddings',1,86400000,now).catch(()=>false))await pruneEmbeddings(db,now).catch(()=>{});
+ if(await hit(db,'maintenance:embeddings',1,86400000,now).catch(()=>false)){await pruneEmbeddings(db,now).catch(()=>{});await pruneCache(db,now);}
  const mail=await deliverNotifications({db,env,now});
  const push=await deliverPush(db,env);
  return {checked,failed,queued,reminders,mail,push};

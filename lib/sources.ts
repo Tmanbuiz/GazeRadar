@@ -3,10 +3,12 @@ import {pageData,readPage,type Link} from './monitor.ts';
 import {microdataJobs,structuredListings} from './structured.ts';
 import {detectFeed,feedRequest,FEED_LIMIT,linkedFeeds,parseFeed,validFeed,WORKDAY_PAGE,WORKDAY_PAGES,type Feed,type Provider} from './ats.ts';
 import type {Job,Home} from './matching.ts';
+import {homeCandidates,LINKED_HOME_LIMIT,textHome} from './home-discovery.ts';
+import {robotsAllows,ROBOTS_BLOCKED} from './robots.ts';
 export type SourcePage={lines:string[];links:Link[];jobs:Job[];homes:Home[];truncated:boolean;structured:boolean;provider?:Provider;feeds?:{url:string;provider:Provider}[];rendered?:boolean};
 // Returns the fully rendered HTML of a JavaScript-only page (Cloudflare Browser Run), when enabled.
 export type Renderer=(url:string)=>Promise<{html:string;url:string}>;
-export type ReadOptions={render?:Renderer|null};
+export type ReadOptions={render?:Renderer|null;robots?:boolean};
 
 // Kept for callers that only need to know whether a URL is an official board feed.
 export function jobFeed(input:string):{kind:Provider;url:string}|null {const f=detectFeed(input);return f?{kind:f.provider,url:f.api}:null;}
@@ -40,6 +42,7 @@ export async function readFeed(feed:Feed,f:typeof fetch=fetch):Promise<SourcePag
 }
 
 export async function readSource(url:string,category:string,f:typeof fetch=fetch,opts:ReadOptions={}):Promise<SourcePage> {
+ if(opts.robots&&!(await robotsAllows(url,f)))throw new Error(ROBOTS_BLOCKED);
  const feed=category==='jobs'?detectFeed(url):null;
  if(feed)return readFeed(feed,f);
  let page:{lines:string[];links:Link[];truncated:boolean;html:string;url:string};let rendered=false;
@@ -62,6 +65,20 @@ export async function readSource(url:string,category:string,f:typeof fetch=fetch
    // jobs missing from this sample have closed or disappeared.
    return {...page,jobs:unique,homes:[],truncated:true,structured:true,feeds,rendered};
   }
+ }
+ if(category==='housing'&&!data.homes.length){
+  // A list page without listing data: read the individual listing pages it links to (a sample, never a complete feed).
+  const candidates=homeCandidates(page.links,page.url).slice(0,LINKED_HOME_LIMIT);
+  const found=await Promise.allSettled(candidates.map(async href=>{
+   if(opts.robots&&!(await robotsAllows(href,f)))return [];
+   const detail=await readPage(href,f,true),homes=structuredListings(detail.html,detail.url).homes;
+   if(homes.length)return homes.slice(0,1);
+   const single=textHome(detail);return single?[single]:[];
+  }));
+  const homes=[...new Map(found.flatMap(r=>r.status==='fulfilled'?r.value:[]).map(h=>[h.url,h])).values()];
+  if(homes.length)return {...page,jobs:[],homes,truncated:true,structured:true,feeds,rendered};
+  // A single listing page with no listing data: read the one home from its text.
+  if(!candidates.length){const single=textHome(page);if(single)return {...page,jobs:[],homes:[single],truncated:false,structured:true,feeds,rendered};}
  }
  const structured=category==='jobs'?data.jobs.length>0:category==='housing'?data.homes.length>0:false;
  if(!structured&&page.lines.join('').length<120)throw new Error(rendered?'Not enough readable text even after rendering the page. Try a more specific careers URL.':'Not enough readable text or listing data. Try a direct source URL or check again later.');

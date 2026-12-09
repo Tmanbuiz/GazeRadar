@@ -46,6 +46,7 @@ export const applications = sqliteTable('applications', {
 // Per-person notes, follow-up dates and sent reminders for a listing URL (shared by its duplicates across sources).
 export const tracking = sqliteTable('tracking', {
  owner:text('owner').notNull(),url:text('url').notNull(),notes:text('notes').notNull().default(''),followUp:integer('follow_up'),followUpSent:integer('follow_up_sent').notNull().default(0),deadlineSent:integer('deadline_sent').notNull().default(0),updated:integer('updated').notNull(),
+ checklist:text('checklist').notNull().default(''),viewing:integer('viewing'),viewingSent:integer('viewing_sent').notNull().default(0),
 },t=>[primaryKey({columns:[t.owner,t.url]}),index('tracking_follow_up').on(t.followUpSent,t.followUp)]);
 // Opt-in directory of public employer boards. No owner column by design.
 export const sourceDirectory = sqliteTable('source_directory', {
@@ -55,3 +56,11 @@ export const sourceDirectory = sqliteTable('source_directory', {
 export const embeddings = sqliteTable('embeddings', {
  key:text('key').primaryKey(),vector:text('vector').notNull(),created:integer('created').notNull(),
 },t=>[index('embeddings_created').on(t.created)]);
+// Small shared cache (Bank of Canada rate, geocoding, travel times). Rows expire; daily maintenance removes old ones.
+export const cache = sqliteTable('cache', {
+ key:text('key').primaryKey(),value:text('value').notNull(),expires:integer('expires').notNull(),
+},t=>[index('cache_expires').on(t.expires)]);
+// One private forwarding address per account for listing-alert emails. The token is the only secret in the address.
+export const inbound = sqliteTable('inbound', {
+ owner:text('owner').primaryKey(),token:text('token').notNull(),created:integer('created').notNull(),lastReceived:integer('last_received'),lastSubject:text('last_subject'),confirm:text('confirm'),dayStart:integer('day_start').notNull().default(0),dayCount:integer('day_count').notNull().default(0),
+},t=>[uniqueIndex('inbound_token').on(t.token)]);

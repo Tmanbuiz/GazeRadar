@@ -57,6 +57,13 @@
       "when": 1796805144370,
       "tag": "0007_radar_upgrade",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796823141569,
+      "tag": "0008_housing_upgrade",
+      "breakpoints": true
     }
   ]
 }
