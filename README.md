@@ -7,10 +7,18 @@ A personal opportunity desk for **Jobs, Housing and Any Website**. Source lives 
 ### Jobs
 
 - Choose a PDF, DOCX or TXT CV, or enter skills and preferred job titles manually. PDF and Word text extraction runs in the browser; the original file and full text are never sent to GazeRadar. Only the editable fields explicitly saved by the user reach D1.
-- Review suggested skills/titles, preferred locations, work arrangement, employment type and minimum annual CAD salary. The skill vocabulary is intentionally limited and users can correct or supplement it. Optional AI title suggestions (Groq) are off unless the user ticks the box and send only saved job titles and skills. There is no CV tailoring, cover-letter generation or automatic application submission.
-- Add an employer's public Greenhouse or Lever **board** URL, or a readable careers/detail page. Official board read endpoints return individual jobs; HTML pages with `JobPosting` JSON-LD also produce jobs. Ordinary pages produce text-change alerts rather than invented job records.
+- Review suggested skills/titles, preferred locations, work arrangement, employment type and minimum annual CAD salary. The skill vocabulary is intentionally limited and users can correct or supplement it. Optional AI title suggestions (Groq) are off unless the user ticks the box and send only saved job titles and skills; suggested titles can be saved as **related titles**. An optional, per-draft **AI cover-letter draft** (Cloudflare Workers AI, Groq fallback) sends only the job text, saved titles/skills, name and the CV lines shown to the user; drafts are edited and sent by the person, never automatically.
+- Add an employer's public **board** URL on Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Workable, Recruitee or Personio, or a readable careers/detail page. Official board endpoints (fixed, documented hosts in `lib/ats.ts`) return individual jobs with published pay where the employer provides it; HTML pages with `JobPosting` JSON-LD or microdata/RDFa also produce jobs. Ordinary pages produce text-change alerts rather than invented job records.
+- A careers page that links to or embeds an official board is detected, and the watch card offers to watch the complete board directly. New watches on official boards default to hourly checks.
+- Pay is read from structured fields first. When only the posting text states pay, a conservative parser accepts figures tied to a period ("$22.50 per hour", "$2,968 bi-weekly") or labelled as salary, and marks them "read from the posting text". Ranges are kept; a range whose top end meets the minimum is shown with a note to confirm the starting rate. Daily rates are never converted.
+- Related titles: curated title families (`lib/title-families.ts`), near matches that share the core noun and a qualifier ("Youth Care Worker" for "youth support worker"), and titles the person saved. They appear as "Related title", never as an exact match.
+- Optional **Render JavaScript** per watch uses Cloudflare Browser Run (binding `BROWSER`) within a daily allowance (`RENDER_DAILY_LIMIT`, default 40 pages/day; the Workers Free plan includes 10 browser minutes/day).
+- Optional **AI fit ordering** (Workers AI `bge-m3` embeddings, binding `AI`) sorts current matches by similarity to saved titles and skills and labels the closest third. It never filters or hides jobs. Embeddings are cached in D1 and pruned after 60 days; `AI_DAILY_LIMIT` caps new embeddings (default 10,000/day).
 - Matches explain title/skill overlap, location, pay information and items to review. They use Strong match / Possible match / Stretch role rather than a fabricated percentage. Missing information is stated explicitly; qualifications and eligibility are never guaranteed.
-- Save, dismiss or mark jobs applied. These choices follow the listing URL across sources in the same account, including sources added later. Application links open the original source. A small source guide links to Job Bank and New Brunswick careers; these are browsing links, not inventory-feed integrations.
+- Track jobs through Saved → Applied → Interview → Offer / Not selected, or dismiss them. These choices follow the listing URL across sources in the same account, including sources added later. Pipeline items take notes and a follow-up date; the scheduler places a follow-up reminder in Alert inbox on that date, and saved jobs with a published deadline get one "closing soon" reminder within 48 hours of it. Reminders use the existing email and device settings.
+- Cards show when GazeRadar first saw each job and sort newest first, because applying early matters.
+- **Source packs** (`lib/source-packs.ts`) add hand-checked New Brunswick employer pages in one step. The opt-in **employer board directory** lists boards other users chose to share: only the public URL, the employer name taken from the listings, the board type and a region are stored (no owner column), and only after a successful structured check. Remove an entry with `DELETE FROM source_directory WHERE url=?`.
+- Suggested watches use Job Bank and, for New Brunswick cities, CareerBeacon. Workopolis is no longer suggested: it is an Indeed-run portal and is likely to block monitoring.
 
 ### Housing
 
@@ -28,28 +36,28 @@ A personal opportunity desk for **Jobs, Housing and Any Website**. Source lives 
 - Large unexpected page changes preserve the baseline first. After two failures and an hour since the last good check, an ordinary page may be rebased without generating alerts. Previously structured sources must remain readable as structured data; bot/error pages cannot silently replace those details.
 - Add/edit preferences, pause/resume, search, manual checks, owner-scoped inbox and deletion confirmation.
 
-## Scheduled checks and Zoho email
+## Scheduled checks and email
 
-The Worker exports a `scheduled` handler and `wrangler.json` installs `*/15 * * * *` in **Cloudflare**, with no ChatGPT automation or hosted component.
+The Worker exports a `scheduled` handler and `wrangler.json` installs `*/5 * * * *` in **Cloudflare**, with no ChatGPT automation or hosted component.
 
-- Per-watch targets: 1, 6 (default), 12 or 24 hours, or weekly. Each run takes the 6 oldest due watches (3 at a time), then up to 3 eligible email accounts. A watch's next check time moves forward as soon as its check starts, so a check that is killed part-way cannot block the queue. This conservative first-release budget can delay checks under load; intervals are targets, not delivery guarantees. Raise batch sizes only after checking the owner's plan/usage.
+- Per-watch targets: 1, 6 (default), 12 or 24 hours, or weekly. Each run takes up to 6 distinct due sources (3 at a time); watches that share a URL share one fetch, so every watch on that source is checked. About 1,700 source checks a day fit before Queues are needed (see `docs/WATCH_CAPACITY.md`). Each run then sends reminders and up to 3 (or 10 when alerts are open) eligible email accounts. A watch's next check time moves forward as soon as its check starts, so a check that is killed part-way cannot block the queue. This conservative first-release budget can delay checks under load; intervals are targets, not delivery guarantees. Raise batch sizes only after checking the owner's plan/usage.
 - Check leases prevent concurrent duplicate checks. Failed checks keep the previous baseline, display a recovery message and back off (up to a week).
 - Email defaults **off**. Users explicitly choose change emails, a daily summary or a weekly summary, optionally receiving a no-change summary. Per-watch email can be disabled independently. Enabling email starts with future changes; turning it off retires pending emails.
 - Only an address verified through the email-code sign-in can receive alerts. Cloudflare Access-only users need email verification before enabling delivery. Arbitrary recipient addresses are not accepted.
-- Email uses the same Zoho Mail OAuth adapter as sign-in, with cached access tokens, one refresh/retry on 401, allowed Zoho hosts only, no credential-bearing redirects, timeouts and provider errors. Secrets stay server-side.
+- Email uses Cloudflare Email Service when the `EMAIL` send_email binding and `ALERT_EMAIL_FROM` are configured, otherwise the same Zoho Mail OAuth adapter as sign-in, with cached access tokens, one refresh/retry on 401, allowed Zoho hosts only, no credential-bearing redirects, timeouts and provider errors. Secrets stay server-side.
 - Emails include detected times, source links, monitoring failures and a signed unsubscribe link. Opening unsubscribe is a confirmation page; only submitting it changes preferences. Daily/weekly emails begin one period after saving. Up to 30 source events fit in an email; additional pending events continue in later batches.
 - Pending event IDs are retired only after provider acceptance. Failed sends retry with backoff. A provider accepting a message immediately before an infrastructure/database failure can still lead to a duplicate retry; this is not an exactly-once mail system. Provider acceptance is not proof of inbox delivery.
-- Alert emails go only to approved addresses: `atoyejet@gmail.com` and `atoyesunny@gmail.com` by default, or the comma-separated `ALERT_EMAIL_ALLOWLIST` Worker variable. Any other account has alert email turned off and cannot enable it; in-app and device alerts are unaffected, and sign-in codes still go to any address.
-- Limits: 200 alert-send attempts/day, separate from the 300 sign-in code emails/day; Zoho account limits also apply. These are protective app caps, not a claim that a free account can deliver that many messages.
+- Alert emails go only to approved addresses: `atoyejet@gmail.com` and `atoyesunny@gmail.com` by default, or the comma-separated `ALERT_EMAIL_ALLOWLIST` Worker variable. Set `ALERT_EMAIL_ALLOWLIST` to `*` to allow every account's own verified sign-in address (recommended only with Email Service). Otherwise any other account has alert email turned off and cannot enable it; in-app and device alerts are unaffected, and sign-in codes still go to any address.
+- Limits: 200 alert-send attempts/day by default (`ALERT_EMAIL_DAILY_LIMIT`, up to 10,000), separate from the 300 sign-in code emails/day; Zoho account limits also apply. These are protective app caps, not a claim that a free account can deliver that many messages.
 - Settings show the last real scheduler run and last accepted alert email. Missing credentials are shown as pending setup. The implementation has not configured or verified the owner's live Zoho credentials from this workspace.
 
 ## Limits and source access
 
-20 watches/account; at least 60 seconds between manual checks; 18-second source timeout; 4 redirect attempts; HTML response up to 1 MB and 1,500 lines; provider JSON up to 4 MB, first 100 jobs (no pagination); structured data capped at 100 records/source; 200 automatically retained discoveries/watch, plus items explicitly saved, applied or dismissed; 30 displayed lines/change alert; inbox shows latest 100 events and retains the newest 500 plus undelivered events. New discoveries are processed before older automatic history is trimmed, so filling the history does not stop future matches. Current source items take priority over absent history. An older, unsaved item outside that history may be treated as a new discovery if encountered again. A truncated source never proves an old listing is absent. Legacy baselines remain readable.
+20 watches/account; at least 60 seconds between manual checks; 18-second source timeout; 4 redirect attempts; HTML response up to 1 MB and 1,500 lines; provider responses up to 4 MB, first 100 jobs per board (Workday is read in pages of 20); structured data capped at 100 records/source; 200 automatically retained discoveries/watch, plus items explicitly saved, applied or dismissed; 30 displayed lines/change alert; inbox shows latest 100 events and retains the newest 500 plus undelivered events. New discoveries are processed before older automatic history is trimmed, so filling the history does not stop future matches. Current source items take priority over absent history. An older, unsaved item outside that history may be treated as a new discovery if encountered again. A truncated source never proves an old listing is absent. Legacy baselines remain readable.
 
 CVs: up to 5 MB, PDFs up to 20 pages, text PDFs only. Scanned/image PDFs need manual entry; encrypted or malformed documents can fail. CV text is temporary browser memory. Saved job/housing profiles can be replaced/deleted. Deleting a watch also deletes its discovered items and alerts.
 
-Sources requiring JavaScript rendering, authenticated sessions, OCR, broader job/property feeds and partnership integrations remain future work. Do not assume access to Indeed, Google, CREA/DDF or Zillow inventory. Use permitted source-specific integrations and attribution before expanding coverage.
+Sources requiring authenticated sessions, OCR, broader job/property feeds and partnership integrations remain future work. Do not assume access to Indeed, Google, CREA/DDF or Zillow inventory. Use permitted source-specific integrations and attribution before expanding coverage.
 
 ## Development and validation
 
@@ -68,6 +76,8 @@ pnpm exec wrangler d1 migrations apply DB --local --config wrangler.json --persi
 ```
 
 The production deployment script resolves source migrations to an absolute path; generated configuration lives in `dist/server`, not alongside the source `drizzle` folder.
+
+`pnpm run dev` runs fully locally. Workers AI and Browser Run have no local emulator, so AI ordering, AI drafts and JavaScript rendering stay off there. To try them against the real services, run `pnpm exec wrangler login` once and start with `GAZERADAR_REMOTE_DEV=1 pnpm run dev` (this uses your account's AI and Browser Run allowance).
 
 ## Hosting — owner's Cloudflare account only
 
@@ -90,6 +100,15 @@ Worker secrets: `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN`, `A
 
 Worker ordinary variables: `ZOHO_ACCOUNT_ID`, `ZOHO_FROM`, `TURNSTILE_SITE_KEY`. Optional: `ZOHO_ACCOUNTS_URL`, `ZOHO_MAIL_URL`, `APP_URL` (default `https://gazeradar.wiantribe.com`). Never commit secrets or put them into client code.
 
+## Optional Cloudflare features
+
+`wrangler.json` binds **Workers AI** (`AI`) and **Browser Run** (`BROWSER`); both work on the Workers Free plan within Cloudflare's daily allowances and need no extra resources. Two features need a one-time setup in the owner's account before their bindings are added:
+
+- **Email Service for alerts and sign-in codes.** Onboard the sending domain (for example `wiantribe.com`) to Email Service, then add `"send_email": [{"name": "EMAIL"}]` to `wrangler.json` and set the `ALERT_EMAIL_FROM` variable (for example `gazeradar@wiantribe.com`). Sending to arbitrary recipients requires Workers Paid. Until then, Zoho stays in use.
+- **Queues for scheduled checks** (only needed above roughly 1,700 source checks a day). See `docs/WATCH_CAPACITY.md`.
+
+Optional variables: `RENDER_DAILY_LIMIT` (default 40), `AI_DAILY_LIMIT` (default 10,000 embeddings), `ALERT_EMAIL_DAILY_LIMIT` (default 200), `ALERT_EMAIL_ALLOWLIST` (`*` to allow every verified account).
+
 ## Account authentication
 
 Email-code sign-in creates a private account on the first successful verification. Codes are random, HMAC-stored, single-use, valid 10 minutes, with 5 wrong attempts maximum. Sessions use a random token in a 30-day `__Host-gz_session` cookie (HttpOnly, Secure, SameSite=Lax); only its hash is stored. State-changing requests require the site's own origin. Turnstile and per-address/IP/global limits protect code requests.
@@ -100,7 +119,7 @@ Optional Cloudflare Access support verifies signed JWTs using `CF_ACCESS_TEAM_DO
 
 Readable job boards without their own structured listings can discover job data
 from up to three direct posting links per check. Only the source origin and
-recognized Greenhouse, Lever and ApplyToJobs posting hosts are followed. Each
+recognized official board hosts, Job Bank `/jobposting/` pages and ApplyToJobs posting hosts are followed. Each
 posting still needs readable JobPosting structured data; link text alone never
 becomes a job. Linked discovery is a partial sample and cannot prove a job has
 closed. JavaScript-only or blocked boards remain unsupported. Direct employer

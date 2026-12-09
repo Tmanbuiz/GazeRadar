@@ -11,5 +11,9 @@ declare namespace Cloudflare {
   MICROSOFT_MAIL_CLIENT_ID?:string;MICROSOFT_MAIL_CLIENT_SECRET?:string;
   FCM_PROJECT_ID?:string;FCM_CLIENT_EMAIL?:string;FCM_PRIVATE_KEY?:string;
   APNS_KEY_ID?:string;APNS_TEAM_ID?:string;APNS_PRIVATE_KEY?:string;APNS_BUNDLE_ID?:string;
+  AI?:{run(model:string,inputs:Record<string,unknown>):Promise<unknown>};AI_DAILY_LIMIT?:string;
+  BROWSER?:{quickAction?(action:string,options:Record<string,unknown>):Promise<Response>};RENDER_DAILY_LIMIT?:string;
+  CHECK_QUEUE?:{sendBatch(messages:{body:unknown}[]):Promise<unknown>};
+  EMAIL?:{send(message:Record<string,unknown>):Promise<unknown>};ALERT_EMAIL_FROM?:string;ALERT_EMAIL_DAILY_LIMIT?:string;
  }
 }

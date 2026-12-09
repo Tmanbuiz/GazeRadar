@@ -23,6 +23,7 @@ function decode(s: string) {
   .replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>')
   .replace(/&amp;/g,'&');
 }
+export const decodeEntities=decode;
 
 // Linear-time HTML helpers. Nested or lazy regex quantifiers backtrack quadratically (or worse) on hostile markup,
 // and one such page can stall every scheduled check. Each helper below does a single forward pass.

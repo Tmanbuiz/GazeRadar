@@ -14,6 +14,8 @@ export function listingUrl(input:string,base:string):string {
   if(before===after)result.pathname=after;
  }
  result.hash='';
+ // Session IDs (Job Bank adds ;jsessionid=…) would make one posting look new on every check.
+ result.pathname=result.pathname.replace(/;jsessionid=[^/]*/gi,'');
  if(result.pathname!=='/')result.pathname=result.pathname.replace(/\/$/,'');
  return validUrl(result.toString());
 }

@@ -1,6 +1,7 @@
 import {env} from 'cloudflare:workers';
 import {LoginError,SESSION_COOKIE,clearedCookie,endSession,normalizeEmail,readCookie,requestCode,sameOriginRequest,sessionCookie,verifyCode} from './login';
-import {sendLoginCode,verifyTurnstile,zohoConfigured} from './zoho-mail';
+import {verifyTurnstile} from './zoho-mail';
+import {mailerConfigured,sendAppLoginCode} from './mailer';
 import {identity} from './auth';
 
 export const clientIp=(req:Request)=>req.headers.get('cf-connecting-ip')||'unknown';
@@ -14,7 +15,7 @@ export async function handleRequest(req:Request){try{
  const ip=clientIp(req);
  if(!(await verifyTurnstile(env.TURNSTILE_SECRET,b.turnstile,ip,fetch)))throw new LoginError('Please complete the check and try again.',400);
  const db=database();
- await requestCode({db,secret:env.AUTH_SECRET||'',email,ip,now:Date.now(),send:(to,code)=>sendLoginCode(env,db,fetch,to,code)});
+ await requestCode({db,secret:env.AUTH_SECRET||'',email,ip,now:Date.now(),send:(to,code)=>sendAppLoginCode(env,db,fetch,to,code)});
  return json({ok:true});
 }catch(e){return fail(e);}}
 
@@ -32,5 +33,5 @@ export async function handleLogout(req:Request){try{
 
 export async function handleMe(req:Request){
  const who=await identity(req.headers);
- return json({signedIn:!!who,email:who?.email??null,turnstileSiteKey:env.TURNSTILE_SITE_KEY||null,emailSignIn:!!(env.AUTH_SECRET&&env.TURNSTILE_SECRET&&env.TURNSTILE_SITE_KEY&&zohoConfigured(env))});
+ return json({signedIn:!!who,email:who?.email??null,turnstileSiteKey:env.TURNSTILE_SITE_KEY||null,emailSignIn:!!(env.AUTH_SECRET&&env.TURNSTILE_SECRET&&env.TURNSTILE_SITE_KEY&&mailerConfigured(env))});
 }
