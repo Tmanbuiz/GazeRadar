@@ -9,7 +9,7 @@ concurrency:
 jobs:
   upload:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 35
     env:
       APPLE_TEAM_ID: VDJPBJ666U
