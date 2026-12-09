@@ -10,12 +10,19 @@ export type WatchRow={id:string;owner:string;name:string;url:string;keywords:str
 type Deps={db:D1Database;watch:WatchRow;now?:number;read?:SourceReader};
 // Bump when parsing changes what is stored for existing listings (new fields, decoding fixes).
 // The first check after a bump refreshes stored details without reporting them as employer updates.
-export const PARSER_VERSION=2;
+export const PARSER_VERSION=3;
 type Result={message:string;baseline:boolean;changes:number;truncated:boolean};
 async function profile<T>(db:D1Database,owner:string,kind:string,fallback:T):Promise<T>{const row=await db.prepare('SELECT content FROM profiles WHERE owner=? AND kind=?').bind(owner,kind).first<{content:string}>();return jsonValue(row?.content,fallback);}
 const fingerprint=(v:Job|Home)=>lineHash(JSON.stringify(v));
+export function carryHistory(next:Home,previous:Home|null,now:number){
+ const history=[...(previous?.history??[])];
+ if(previous&&previous.price!==null&&next.price!==null&&previous.price!==next.price&&previous.currency===next.currency)history.push({t:now,price:previous.price});
+ if(history.length)next.history=history.slice(-10);
+}
 export async function checkWatch({db,watch:w,now=Date.now(),read=(url,category)=>readSource(url,category)}:Deps):Promise<Result> {
  if(!w.active)throw new Error('Resume this watch before checking.');
+ const kindOptions=watchOptions(jsonValue(w.options,{}));
+ if(kindOptions.inbox||kindOptions.manual)throw new Error(kindOptions.inbox?'This is your listing-alert inbox. It updates when alert emails arrive.':'This holds listings you added yourself. Add more from Housing → Add a listing.');
  if(w.checked&&now-w.checked<60000)throw new Error('Please wait a minute between checks.');
  const lock=await db.prepare('UPDATE watches SET checking=?,next_check=? WHERE id=? AND owner=? AND active=1 AND (checked IS NULL OR checked<=?) AND (checking=0 OR checking<?)').bind(now,now+w.interval_hours*3600000,w.id,w.owner,now-60000,now-120000).run();
  // next_check moves forward as soon as the lock is taken, so a check that is killed part-way (CPU limit, crash) cannot stay at the front of the queue and starve every other watch.
@@ -24,7 +31,7 @@ export async function checkWatch({db,watch:w,now=Date.now(),read=(url,category)=
  const options=watchOptions(jsonValue(w.options,{}));
  const addEvent=(items:{t:string;h?:string}[],title:string,kind='change')=>db.prepare("INSERT INTO events (id,owner,watch_id,name,url,content,created,category,emailed) VALUES (?,?,?,?,?,?,?,?,CASE WHEN EXISTS (SELECT 1 FROM notifications n JOIN watches w ON w.owner=n.owner WHERE n.owner=? AND n.frequency!='off' AND w.id=? AND w.email_enabled=1) THEN 0 ELSE 1 END)").bind(crypto.randomUUID(),w.owner,w.id,w.name,w.url,JSON.stringify({v:3,title,kind,items:items.slice(0,30),more:Math.max(0,items.length-30)}),now,w.category,w.owner,w.id);
  try {
-  const page=await read(w.url,w.category,{render:options.render});
+  const page=await read(w.url,w.category,{render:options.render,robots:options.robots});
   const quiet=(previousState.pv??1)<PARSER_VERSION;
   if(previousState.structured&&!page.structured)throw new Error('Structured listing details are no longer readable. The previous details were kept. Review the source or try again later.');
   const previous=readSnapshot(w.snapshot),major=!page.structured&&!!previous&&isMajorChange(previous,page.lines);
@@ -37,7 +44,10 @@ export async function checkWatch({db,watch:w,now=Date.now(),read=(url,category)=
    const jobs=await profile<JobProfile>(db,w.owner,'jobs',emptyJobs),housing=await profile<HousingProfile>(db,w.owner,'housing',emptyHousing);
    const records=w.category==='jobs'?page.jobs:page.homes;
    for(const r of records){
-    const existing=byUrl.get(r.url),hash=fingerprint(r);
+    const existing=byUrl.get(r.url);
+    // Price history travels with the listing so price drops stay visible after later checks.
+    if(existing&&w.category==='housing')carryHistory(r as Home,jsonValue<Home|null>(existing.content,null),now);
+    const hash=fingerprint(r);
     const match=w.category==='jobs'?matchJob(r as Job,jobs,now):matchHome(r as Home,housing);
     statements.push(storeOpportunity(db,w,r,existing?.id??crypto.randomUUID(),hash,now));
     if(!existing&&match.relevant)changes.push({t:`New ${w.category==='jobs'?'job':'property'} match: ${r.title}. ${match.reasons.join(' ')}`,h:r.url});
@@ -46,7 +56,7 @@ export async function checkWatch({db,watch:w,now=Date.now(),read=(url,category)=
      else if(w.category==='jobs'&&match.relevant)changes.push({t:`Job posting is present in this source again: ${r.title}. Review the employer's current details.`,h:r.url});
     }
     if(existing&&existing.fingerprint!==hash){
-     if(w.category==='housing')for(const t of propertyChanges(jsonValue(existing.content,r) as Home,r as Home,options))changes.push({t:`${r.title}: ${t}`,h:r.url});
+     if(w.category==='housing'){if(!quiet)for(const t of propertyChanges(jsonValue(existing.content,r) as Home,r as Home,options))changes.push({t:`${r.title}: ${t}`,h:r.url});}
      else if(match.relevant&&!quiet)changes.push({t:`Job posting updated: ${r.title}. Review the source for current details.`,h:r.url});
     }
    }

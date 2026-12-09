@@ -15,5 +15,6 @@ declare namespace Cloudflare {
   BROWSER?:{quickAction?(action:string,options:Record<string,unknown>):Promise<Response>};RENDER_DAILY_LIMIT?:string;
   CHECK_QUEUE?:{sendBatch(messages:{body:unknown}[]):Promise<unknown>};
   EMAIL?:{send(message:Record<string,unknown>):Promise<unknown>};ALERT_EMAIL_FROM?:string;ALERT_EMAIL_DAILY_LIMIT?:string;
+  INBOUND_EMAIL_DOMAIN?:string;INBOUND_EMAIL_LOCAL?:string;ORS_API_KEY?:string;
  }
 }

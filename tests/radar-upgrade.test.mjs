@@ -193,8 +193,8 @@ test('pipeline stages, notes, follow-up reminders and closing-soon alerts',async
  await assert.rejects(updateTracking(db,'email-otp:other',two.id,{notes:'x'},now),/no longer available/);
  const listed=await listOpportunityRows(db,owner,'jobs');const tracked=listed.find(r=>r.id===two.id);
  assert.equal(tracked.state,'interview');assert.equal(tracked.notes,'Call Sam');assert.equal(tracked.follow_up,Date.parse('2027-01-20T13:00:00Z'));
- const first=await runReminders(db,now+3600000);assert.deepEqual(first,{followUps:0,deadlines:1});
- assert.deepEqual(await runReminders(db,now+7200000),{followUps:0,deadlines:0});
+ const first=await runReminders(db,now+3600000);assert.deepEqual(first,{followUps:0,deadlines:1,viewings:0});
+ assert.deepEqual(await runReminders(db,now+7200000),{followUps:0,deadlines:0,viewings:0});
  const later=await runReminders(db,Date.parse('2027-01-20T14:00:00Z'));assert.equal(later.followUps,1);
  const events=await db.prepare('SELECT content FROM events ORDER BY created').all();
  assert.ok(events.results.some(e=>/closes soon/.test(e.content)));assert.ok(events.results.some(e=>/Follow up on/.test(e.content)));

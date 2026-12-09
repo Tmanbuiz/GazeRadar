@@ -2,15 +2,16 @@ import {listingUrl} from './listing-url.ts';
 import type {Home, Job} from './matching.ts';
 
 export const DISCOVERY_HISTORY_LIMIT = 200;
-export const opportunityStates = ['new', 'saved', 'applied', 'interview', 'offer', 'rejected', 'dismissed'] as const;
+// Housing reuses the job stages with its own labels: interview = viewing booked, offer = approved, rejected = declined.
+export const opportunityStates = ['new', 'saved', 'contacted', 'applied', 'interview', 'offer', 'rejected', 'dismissed'] as const;
 // States a person chose on purpose. They survive rediscovery and do not count against history limits.
-export const chosenStates = ['saved', 'applied', 'interview', 'offer', 'rejected', 'dismissed'] as const;
+export const chosenStates = ['saved', 'contacted', 'applied', 'interview', 'offer', 'rejected', 'dismissed'] as const;
 const chosenList = chosenStates.map(s=>`'${s}'`).join(',');
 export type OpportunityState = typeof opportunityStates[number];
 
 // Older duplicates may already disagree. Preserve a meaningful choice rather than
 // letting a newly discovered source reset it. Explicit changes update every copy.
-const choiceOrder = "CASE choice.state WHEN 'offer' THEN 0 WHEN 'interview' THEN 1 WHEN 'applied' THEN 2 WHEN 'rejected' THEN 3 WHEN 'saved' THEN 4 ELSE 5 END";
+const choiceOrder = "CASE choice.state WHEN 'offer' THEN 0 WHEN 'interview' THEN 1 WHEN 'applied' THEN 2 WHEN 'rejected' THEN 3 WHEN 'contacted' THEN 4 WHEN 'saved' THEN 5 ELSE 6 END";
 
 export function storeOpportunity(
  db:D1Database, source:{id:string;owner:string;category:string},
@@ -40,11 +41,11 @@ export function trimOpportunityHistory(db:D1Database, owner:string, watchId:stri
 
 export type OpportunityRow = {
  id:string;url:string;name:string;content:string;state:OpportunityState;available:number;
- source_name:string;updated:number;created:number;notes?:string;follow_up?:number|null;[key:string]:unknown;
+ source_name:string;updated:number;created:number;notes?:string;follow_up?:number|null;viewing?:number|null;checklist?:string;[key:string]:unknown;
 };
 
 export async function listOpportunityRows(db:D1Database, owner:string, kind:string):Promise<OpportunityRow[]> {
- const tracked=`SELECT o.*,w.name AS source_name,t.notes AS notes,t.follow_up AS follow_up,
+ const tracked=`SELECT o.*,w.name AS source_name,t.notes AS notes,t.follow_up AS follow_up,t.viewing AS viewing,t.checklist AS checklist,
   COALESCE((SELECT choice.state FROM opportunities choice
    WHERE choice.owner=o.owner AND choice.url=o.url AND choice.state IN (${chosenList})
    ORDER BY ${choiceOrder} LIMIT 1),'new') AS chosen_state
@@ -56,15 +57,15 @@ export async function listOpportunityRows(db:D1Database, owner:string, kind:stri
  try{rows=await db.prepare(tracked).bind(owner,kind).all<Listed>();}
  catch(e){
   // Code can briefly run before its migration has been applied during a deployment.
-  if(!/no such table/i.test(String(e)))throw e;
-  rows=await db.prepare(tracked.replace(/t\.notes AS notes,t\.follow_up AS follow_up,/,'').replace(/\s*LEFT JOIN tracking t ON t\.owner=o\.owner AND t\.url=o\.url/,'')).bind(owner,kind).all<Listed>();
+  if(!/no such (?:table|column)/i.test(String(e)))throw e;
+  rows=await db.prepare(tracked.replace(/t\.notes AS notes,t\.follow_up AS follow_up,t\.viewing AS viewing,t\.checklist AS checklist,/,'').replace(/\s*LEFT JOIN tracking t ON t\.owner=o\.owner AND t\.url=o\.url/,'')).bind(owner,kind).all<Listed>();
  }
  // "First seen" is when any of this person's sources first found the URL.
  const first=new Map<string,number>();for(const r of rows.results)first.set(r.url,Math.min(first.get(r.url)??r.created,r.created));
  const normalized=rows.results.map(({chosen_state,...row})=>({...row,created:first.get(row.url)??row.created,state:chosen_state}));
  if(kind!=='housing')return normalized;
  const grouped=new Map<string,OpportunityRow>();
- const rank:Record<OpportunityState,number>={offer:6,interview:5,applied:4,rejected:3,saved:2,dismissed:1,new:0};
+ const rank:Record<OpportunityState,number>={offer:7,applied:6,interview:5,rejected:4,contacted:3,saved:2,dismissed:1,new:0};
  for(const row of normalized){
   try{
    const home=JSON.parse(row.content) as Home;

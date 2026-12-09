@@ -1,7 +1,8 @@
 import {listingUrl} from './listing-url.ts';
 import {decodeEntities,pageLines} from './monitor.ts';
 import {canadianLocation,textPay} from './pay.ts';
-import type {Home,Job} from './matching.ts';
+import type {Home,HomeUnit,Job} from './matching.ts';
+import {homeFacts,type HomeFacts} from './home-text.ts';
 type Obj=Record<string,unknown>;
 const object=(x:unknown):Obj=>x&&typeof x==='object'&&!Array.isArray(x)?x as Obj:{};
 const str=(x:unknown,max=12000)=>typeof x==='string'?x.trim().slice(0,max):'';
@@ -25,7 +26,8 @@ export function structuredListings(html:string,base:string):{jobs:Job[];homes:Ho
  const nodes:Obj[]=[];let visited=0,capped=false;
  function walk(v:unknown,depth=0){if(depth>12||visited++>4000){capped=true;return;}if(Array.isArray(v)){if(v.length>200)capped=true;for(const x of v.slice(0,200))walk(x,depth+1);return;}if(!v||typeof v!=='object')return;const o=object(v);if(o['@type'])nodes.push(o);for(const [k,x]of Object.entries(o))if(k!=='description')walk(x,depth+1);}
  for(const block of ldJsonBlocks(html)){try{walk(JSON.parse(block));}catch{}}
- const nested=new Set(nodes.flatMap(o=>kind(o).includes('RealEstateListing')?[object(o.about),object(o.mainEntity)]:[]));
+ // Nodes described by an enclosing listing, offer or building are read through their parent, not on their own.
+ const nested=new Set(nodes.flatMap(o=>{const t=kind(o);return t.includes('RealEstateListing')?[object(o.about),object(o.mainEntity)]:t.includes('Offer')?[object(o.itemOffered)]:t.some(x=>COMPLEX.includes(x))?[...list(o.containsPlace),...list(o.accommodationFloorPlan)].map(object):[];}));
  const jobs:Job[]=[],homes:Home[]=[];
  for(const o of nodes){
   const types=kind(o);
@@ -38,19 +40,63 @@ export function structuredListings(html:string,base:string):{jobs:Job[];homes:Ho
    const posted=str(o.datePosted,50);if(posted)job.posted=posted;
    jobs.push(job);
   }
-  if(!nested.has(o)&&types.some(t=>['RealEstateListing','SingleFamilyResidence','Apartment','House','Residence','Accommodation'].includes(t))){
-   const about=object(o.about??o.mainEntity);const residence=Object.keys(about).length?about:o;
-   const offers=object(list(o.offers??residence.offers)[0]);const spec=object(offers.priceSpecification);
-   const rawStatus=str(offers.availability,100).split('/').pop()||str(o.status,100);
-   const mode=/Lease|Rent/i.test(str(offers.businessFunction)||str(o['@type']))?'rent':/Sell|Sale/i.test(str(offers.businessFunction))?'buy':'unknown';
-   const ph=list(o.image??residence.image).map(x=>typeof x==='string'?x:object(x).url).filter(x=>typeof x==='string'&&x.startsWith('https://')).map(x=>str(x,1000)).slice(0,100).sort();
-   const openHouse=list(o.event??o.events).filter(x=>/open.?house/i.test(str(object(x).name))).map(x=>`${str(object(x).name,100)} ${str(object(x).startDate,80)} ${str(object(x).endDate,80)}`).sort();
-   homes.push({url:url(o.url??residence.url??o['@id'],base),title:str(o.name??residence.name,200)||address(residence.address)||'Property listing',location:address(residence.address??o.address),price:num(offers.price??spec.price??o.price),currency:str(offers.priceCurrency??spec.priceCurrency,10).toUpperCase(),bedrooms:num(residence.numberOfBedrooms??o.numberOfBedrooms),propertyType:kind(residence).join(', '),mode,status:rawStatus,description:text(o.description??residence.description),photos:ph,openHouse});
-  }
+  if(nested.has(o))continue;
+  if(types.some(t=>HOME_TYPES.includes(t))){const h=homeFrom(o,base);if(h)homes.push(h);}
+  else if(types.includes('Offer')&&HOME_TYPES.some(t=>kind(object(o.itemOffered)).includes(t))){const h=homeFrom(object(o.itemOffered),base,o);if(h)homes.push(h);}
  }
  // One result per actual destination. Nested residences often repeat the enclosing listing.
  const unique=<T extends {url:string}>(rows:T[])=>{const result=new Map<string,T>();for(const r of rows)if(!result.has(r.url))result.set(r.url,r);return [...result.values()].slice(0,100);};
  return {jobs:unique(jobs),homes:unique(homes),truncated:capped||jobs.length>100||homes.length>100};
+}
+
+const HOME_TYPES=['RealEstateListing','SingleFamilyResidence','Apartment','House','Residence','Accommodation','ApartmentComplex','GatedResidenceCommunity','Suite'];
+const COMPLEX=['ApartmentComplex','GatedResidenceCommunity'];
+function floorSqft(x:unknown):number|null{
+ const q=object(x),v=num(q.value??(typeof x==='number'||typeof x==='string'?x:null));if(v===null)return null;
+ const unit=`${str(q.unitCode,20)} ${str(q.unitText,40)}`.toLowerCase();
+ const sqft=/mtk|m2|m²|square met/.test(unit)?Math.round(v*10.7639):Math.round(v);
+ return sqft>=100&&sqft<=50000?sqft:null;
+}
+function bathroomsOf(x:Obj):number|null{
+ const total=num(x.numberOfBathroomsTotal);if(total!==null)return total;
+ const full=num(x.numberOfFullBathrooms),part=num(x.numberOfPartialBathrooms);
+ return full===null&&part===null?null:(full??0)+0.5*(part??0);
+}
+function unitOf(x:Obj):HomeUnit{
+ const offer=object(list(x.offers)[0]);
+ return {name:str(x.name,80),bedrooms:num(x.numberOfBedrooms??x.numberOfRooms),bathrooms:bathroomsOf(x),sqft:floorSqft(x.floorSize),price:num(offer.price??offer.lowPrice??x.price)};
+}
+function homeFrom(o:Obj,base:string,offerNode?:Obj):Home|null{
+ const types=kind(o),about=object(o.about??o.mainEntity),residence=Object.keys(about).length?about:o;
+ const offers=offerNode??object(list(o.offers??residence.offers)[0]),spec=object(list(offers.priceSpecification)[0]);
+ const rawStatus=str(offers.availability,100).split('/').pop()||str(o.status,100);
+ const monthly=/^(MON|month)/i.test(str(spec.unitCode,10)||str(spec.unitText,20))||/month/i.test(str(spec.referenceQuantity&&object(spec.referenceQuantity).unitText,20));
+ let mode:Home['mode']=/Lease|Rent/i.test(str(offers.businessFunction)||str(o['@type']))||monthly?'rent':/Sell|Sale/i.test(str(offers.businessFunction))?'buy':'unknown';
+ const ph=list(o.image??residence.image).map(x=>typeof x==='string'?x:object(x).url).filter(x=>typeof x==='string'&&x.startsWith('https://')).map(x=>str(x,1000)).slice(0,100).sort();
+ const openHouse=list(o.event??o.events).filter(x=>/open.?house/i.test(str(object(x).name))).map(x=>`${str(object(x).name,100)} ${str(object(x).startDate,80)} ${str(object(x).endDate,80)}`).sort();
+ const location=address(residence.address??o.address),description=text(o.description??residence.description);
+ let price=num(offers.price??offers.lowPrice??spec.price??o.price);
+ const units=types.some(t=>COMPLEX.includes(t))||kind(residence).some(t=>COMPLEX.includes(t))?[...list(residence.containsPlace),...list(residence.accommodationFloorPlan)].map(object).map(unitOf).filter(u=>u.bedrooms!==null||u.price!==null).slice(0,12):[];
+ if(price===null&&units.some(u=>u.price!==null))price=Math.min(...units.filter(u=>u.price!==null).map(u=>u.price!));
+ const facts:HomeFacts=homeFacts(`${str(o.name??residence.name,300)}\n${description}`);
+ if(mode==='unknown'&&facts.mode)mode=facts.mode;
+ if(price===null&&facts.price!==undefined&&(!facts.mode||facts.mode===mode||mode==='unknown'))price=facts.price;
+ const pets=residence.petsAllowed??o.petsAllowed,amenities=list(residence.amenityFeature??o.amenityFeature).map(x=>{const a=object(x);return a.value===false?'':str(a.name??x,80);}).filter(Boolean).join('. ');
+ const extra=homeFacts(amenities);
+ const features=[...new Set([...facts.features,...extra.features,...(pets===true||/^(true|yes)$/i.test(str(pets))?['pets allowed']:[])])];
+ const excluded=[...new Set([...facts.excluded,...extra.excluded,...(pets===false||/^(false|no)$/i.test(str(pets))?['pets allowed']:[])])].filter(f=>!features.includes(f)||f==='pets allowed'&&(pets===false||/^(false|no)$/i.test(str(pets))));
+ // Coordinates can be negative (western longitudes), unlike prices and room counts.
+ const coord=(x:unknown)=>{if(x===null||x===undefined||x==='')return null;const n=Number(x);return Number.isFinite(n)?n:null;};
+ const geo=object(residence.geo??o.geo),lat=coord(geo.latitude),lon=coord(geo.longitude);
+ let currency=str(offers.priceCurrency??spec.priceCurrency,10).toUpperCase();
+ if(!currency&&price!==null&&canadianLocation(location||base))currency='CAD';
+ const available=str(offers.availabilityStarts??o.availabilityStarts,30).slice(0,10)||facts.available||null;
+ const home:Home={url:url(o.url??residence.url??offerNode?.url??o['@id']??offerNode?.['@id'],base),title:str(o.name??residence.name,200)||location||'Property listing',location,price,currency,bedrooms:num(residence.numberOfBedrooms??o.numberOfBedrooms)??(units.length?null:facts.bedrooms??null),propertyType:kind(residence).join(', '),mode,status:rawStatus,description,photos:ph,openHouse};
+ const bathrooms=bathroomsOf(residence)??(units.length?null:facts.bathrooms??null),sqft=floorSqft(residence.floorSize??o.floorSize)??(units.length?null:facts.sqft??null);
+ // Only fields with a value are added, so listings read before this parser keep the same stored fingerprint shape.
+ const add:Partial<Home>={bathrooms,sqft,lotSqft:facts.lotSqft??null,features,excluded,utilities:facts.utilities??null,available,condoFees:facts.condoFees??null,parkingFee:facts.parkingFee??null,lat:lat!==null&&Math.abs(lat)<=90?lat:null,lon:lon!==null&&Math.abs(lon)<=180?lon:null,units};
+ for(const [k,v] of Object.entries(add))if(v!==null&&v!==undefined&&!(Array.isArray(v)&&!v.length))(home as Record<string,unknown>)[k]=v;
+ return home;
 }
 
 // Postings that publish pay only in their text (common for Canadian public employers).
