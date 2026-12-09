@@ -50,6 +50,13 @@
       "when": 1793195972904,
       "tag": "0006_own_email_applications",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796805144370,
+      "tag": "0007_radar_upgrade",
+      "breakpoints": true
     }
   ]
 }

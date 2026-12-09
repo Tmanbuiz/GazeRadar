@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, index, uniqueIndex, primaryKey } from 'drizzle-orm/sqlite-core';
 export const watches = sqliteTable('watches', {
  id: text('id').primaryKey(), owner: text('owner').notNull(), name: text('name').notNull(), url: text('url').notNull(), keywords: text('keywords').notNull(), active: integer('active').notNull().default(1), snapshot: text('snapshot'), checked: integer('checked'), created: integer('created').notNull(), error: text('error'), checking: integer('checking').notNull().default(0), lastOk: integer('last_ok'), failCount: integer('fail_count').notNull().default(0),
  category: text('category').notNull().default('website'), intervalHours: integer('interval_hours').notNull().default(6), nextCheck: integer('next_check').notNull().default(0), emailEnabled: integer('email_enabled').notNull().default(1), options: text('options').notNull().default('{}'), propertySnapshot: text('property_snapshot'),
@@ -27,7 +27,7 @@ export const profiles = sqliteTable('profiles', {
 },t=>[uniqueIndex('profiles_owner_kind').on(t.owner,t.kind)]);
 export const opportunities = sqliteTable('opportunities', {
  id:text('id').primaryKey(), owner:text('owner').notNull(), watchId:text('watch_id').notNull(), category:text('category').notNull(), url:text('url').notNull(), name:text('name').notNull(), content:text('content').notNull(), fingerprint:text('fingerprint').notNull(), available:integer('available').notNull().default(1), state:text('state').notNull().default('new'), created:integer('created').notNull(), updated:integer('updated').notNull(),
-},t=>[uniqueIndex('opportunities_source_url').on(t.owner,t.watchId,t.url),index('opportunities_owner_kind').on(t.owner,t.category)]);
+},t=>[uniqueIndex('opportunities_source_url').on(t.owner,t.watchId,t.url),index('opportunities_owner_kind').on(t.owner,t.category),index('opportunities_state_kind').on(t.state,t.category)]);
 export const notifications = sqliteTable('notifications', {
  owner:text('owner').primaryKey(), frequency:text('frequency').notNull().default('off'), noChange:integer('no_change').notNull().default(0), nextDigest:integer('next_digest').notNull().default(0), sendingUntil:integer('sending_until').notNull().default(0), retryAt:integer('retry_at').notNull().default(0), attempts:integer('attempts').notNull().default(0), lastSent:integer('last_sent'), error:text('error'), updated:integer('updated').notNull(),
 });
@@ -43,3 +43,15 @@ export const mailOauth = sqliteTable('mail_oauth', {
 export const applications = sqliteTable('applications', {
  id:text('id').primaryKey(),owner:text('owner').notNull(),recipient:text('recipient').notNull(),sender:text('sender').notNull(),title:text('title').notNull(),jobUrl:text('job_url').notNull(),status:text('status').notNull(),created:integer('created').notNull(),
 },t=>[index('applications_owner_created').on(t.owner,t.created)]);
+// Per-person notes, follow-up dates and sent reminders for a listing URL (shared by its duplicates across sources).
+export const tracking = sqliteTable('tracking', {
+ owner:text('owner').notNull(),url:text('url').notNull(),notes:text('notes').notNull().default(''),followUp:integer('follow_up'),followUpSent:integer('follow_up_sent').notNull().default(0),deadlineSent:integer('deadline_sent').notNull().default(0),updated:integer('updated').notNull(),
+},t=>[primaryKey({columns:[t.owner,t.url]}),index('tracking_follow_up').on(t.followUpSent,t.followUp)]);
+// Opt-in directory of public employer boards. No owner column by design.
+export const sourceDirectory = sqliteTable('source_directory', {
+ url:text('url').primaryKey(),name:text('name').notNull(),provider:text('provider').notNull(),region:text('region').notNull().default(''),jobs:integer('jobs').notNull().default(0),lastOk:integer('last_ok').notNull(),added:integer('added').notNull(),
+},t=>[index('source_directory_recent').on(t.lastOk)]);
+// Cached AI embeddings keyed by model and a hash of the embedded text.
+export const embeddings = sqliteTable('embeddings', {
+ key:text('key').primaryKey(),vector:text('vector').notNull(),created:integer('created').notNull(),
+},t=>[index('embeddings_created').on(t.created)]);

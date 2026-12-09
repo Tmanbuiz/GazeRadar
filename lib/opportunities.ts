@@ -2,12 +2,15 @@ import {listingUrl} from './listing-url.ts';
 import type {Home, Job} from './matching.ts';
 
 export const DISCOVERY_HISTORY_LIMIT = 200;
-export const opportunityStates = ['new', 'saved', 'applied', 'dismissed'] as const;
+export const opportunityStates = ['new', 'saved', 'applied', 'interview', 'offer', 'rejected', 'dismissed'] as const;
+// States a person chose on purpose. They survive rediscovery and do not count against history limits.
+export const chosenStates = ['saved', 'applied', 'interview', 'offer', 'rejected', 'dismissed'] as const;
+const chosenList = chosenStates.map(s=>`'${s}'`).join(',');
 export type OpportunityState = typeof opportunityStates[number];
 
 // Older duplicates may already disagree. Preserve a meaningful choice rather than
 // letting a newly discovered source reset it. Explicit changes update every copy.
-const choiceOrder = "CASE choice.state WHEN 'applied' THEN 0 WHEN 'saved' THEN 1 ELSE 2 END";
+const choiceOrder = "CASE choice.state WHEN 'offer' THEN 0 WHEN 'interview' THEN 1 WHEN 'applied' THEN 2 WHEN 'rejected' THEN 3 WHEN 'saved' THEN 4 ELSE 5 END";
 
 export function storeOpportunity(
  db:D1Database, source:{id:string;owner:string;category:string},
@@ -17,7 +20,7 @@ export function storeOpportunity(
   (id,owner,watch_id,category,url,name,content,fingerprint,available,state,created,updated)
   VALUES (?,?,?,?,?,?,?,?,1,COALESCE((
    SELECT choice.state FROM opportunities choice
-   WHERE choice.owner=? AND choice.url=? AND choice.state IN ('saved','applied','dismissed')
+   WHERE choice.owner=? AND choice.url=? AND choice.state IN (${chosenList})
    ORDER BY ${choiceOrder} LIMIT 1
   ),'new'),?,?)
   ON CONFLICT(id) DO UPDATE SET name=excluded.name,content=excluded.content,
@@ -37,21 +40,31 @@ export function trimOpportunityHistory(db:D1Database, owner:string, watchId:stri
 
 export type OpportunityRow = {
  id:string;url:string;name:string;content:string;state:OpportunityState;available:number;
- source_name:string;updated:number;[key:string]:unknown;
+ source_name:string;updated:number;created:number;notes?:string;follow_up?:number|null;[key:string]:unknown;
 };
 
 export async function listOpportunityRows(db:D1Database, owner:string, kind:string):Promise<OpportunityRow[]> {
- const rows=await db.prepare(`SELECT o.*,w.name AS source_name,
+ const tracked=`SELECT o.*,w.name AS source_name,t.notes AS notes,t.follow_up AS follow_up,
   COALESCE((SELECT choice.state FROM opportunities choice
-   WHERE choice.owner=o.owner AND choice.url=o.url AND choice.state IN ('saved','applied','dismissed')
+   WHERE choice.owner=o.owner AND choice.url=o.url AND choice.state IN (${chosenList})
    ORDER BY ${choiceOrder} LIMIT 1),'new') AS chosen_state
   FROM opportunities o JOIN watches w ON w.id=o.watch_id AND w.owner=o.owner
-  WHERE o.owner=? AND o.category=? ORDER BY o.updated DESC LIMIT 500`)
-  .bind(owner,kind).all<OpportunityRow & {chosen_state:OpportunityState}>();
- const normalized=rows.results.map(({chosen_state,...row})=>({...row,state:chosen_state}));
+  LEFT JOIN tracking t ON t.owner=o.owner AND t.url=o.url
+  WHERE o.owner=? AND o.category=? ORDER BY o.updated DESC LIMIT 500`;
+ type Listed=OpportunityRow & {chosen_state:OpportunityState};
+ let rows:{results:Listed[]};
+ try{rows=await db.prepare(tracked).bind(owner,kind).all<Listed>();}
+ catch(e){
+  // Code can briefly run before its migration has been applied during a deployment.
+  if(!/no such table/i.test(String(e)))throw e;
+  rows=await db.prepare(tracked.replace(/t\.notes AS notes,t\.follow_up AS follow_up,/,'').replace(/\s*LEFT JOIN tracking t ON t\.owner=o\.owner AND t\.url=o\.url/,'')).bind(owner,kind).all<Listed>();
+ }
+ // "First seen" is when any of this person's sources first found the URL.
+ const first=new Map<string,number>();for(const r of rows.results)first.set(r.url,Math.min(first.get(r.url)??r.created,r.created));
+ const normalized=rows.results.map(({chosen_state,...row})=>({...row,created:first.get(row.url)??row.created,state:chosen_state}));
  if(kind!=='housing')return normalized;
  const grouped=new Map<string,OpportunityRow>();
- const rank={applied:3,saved:2,dismissed:1,new:0};
+ const rank:Record<OpportunityState,number>={offer:6,interview:5,applied:4,rejected:3,saved:2,dismissed:1,new:0};
  for(const row of normalized){
   try{
    const home=JSON.parse(row.content) as Home;

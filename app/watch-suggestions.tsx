@@ -5,7 +5,7 @@ import {suggestJobWatches,type WatchSuggestion} from '../lib/watch-suggestions';
 
 type Discovery={ai:string;titles:string[];results:{title:string;company:string;location:string;url:string;pay:string;reasons:string[];review:string[];source:{name:string;url:string}}[];sources:{name:string;url:string;status:string}[]};
 export type SuggestedWatch=Pick<WatchSuggestion,'name'|'url'|'keywords'>&{category:'jobs';intervalHours:number;emailEnabled:boolean};
-export default function WatchSuggestions({profile,existing,add,refresh,emailOff}:{profile:JobProfile;existing:string[];add:(watch:SuggestedWatch)=>Promise<unknown>;refresh:()=>Promise<void>;emailOff:boolean}){
+export default function WatchSuggestions({profile,existing,add,refresh,emailOff,saveRelated}:{profile:JobProfile;existing:string[];add:(watch:SuggestedWatch)=>Promise<unknown>;refresh:()=>Promise<void>;emailOff:boolean;saveRelated?:(titles:string[])=>Promise<boolean>}){
  const [selected,setSelected]=useState<Record<string,boolean>>({}),[edits,setEdits]=useState<Record<string,string>>({}),[added,setAdded]=useState<string[]>([]);
  const [hours,setHours]=useState(6),[email,setEmail]=useState(true),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [useGroq,setUseGroq]=useState(false),[searching,setSearching]=useState(false),[discovery,setDiscovery]=useState<Discovery|null>(null);
@@ -52,6 +52,7 @@ export default function WatchSuggestions({profile,existing,add,refresh,emailOff}
   <button type="button" className="btn primary" disabled={searching||busy||(!profile.titles.length&&!profile.skills.length)} onClick={()=>void discover()}>{searching?'Checking job sources…':'Find jobs from my CV'}</button>
   {discovery&&<div>
    <p>{discovery.ai==='used'?'AI Agent search terms: '+(discovery.titles.join(', ')||'no additional terms'):discovery.ai==='off'?'Searched with your saved preferences.':'AI Agent: '+discovery.ai+'. Searched with your saved preferences.'}</p>
+   {saveRelated&&discovery.ai==='used'&&discovery.titles.some(t=>!(profile.relatedTitles??[]).includes(t))&&<p><button type="button" className="btn small" disabled={busy} onClick={async()=>{setBusy(true);try{if(await saveRelated(discovery.titles))setMessage('Saved as related titles. Scheduled checks now count postings with these titles as related matches.');}finally{setBusy(false);}}}>Use these as related titles</button><span className="field-hint">Related titles widen matching in every scheduled check. You can edit them in your job preferences.</span></p>}
    <p>{discovery.results.length?discovery.results.length+' matching openings found.':'No confirmed matches in the sources checked. If you set a pay minimum, listings without comparable published pay are excluded.'}</p>
    <div className="watch-grid">{discovery.results.map(job=><article className="watch-card" key={job.url}>
     <h3><a href={job.url} target="_blank" rel="noreferrer noopener">{job.title}</a></h3>

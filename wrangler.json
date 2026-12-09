@@ -9,7 +9,7 @@
   "keep_vars": true,
   "triggers": {
     "crons": [
-      "*/15 * * * *"
+      "*/5 * * * *"
     ]
   },
   "routes": [
@@ -25,6 +25,12 @@
       "migrations_dir": "drizzle"
     }
   ],
+  "ai": {
+    "binding": "AI"
+  },
+  "browser": {
+    "binding": "BROWSER"
+  },
   "vars": {
     "WATCH_UNLIMITED_EMAIL_HASHES": "cedc38e5f640151ee3ee49fd103563a5be47c87ad8ef90e8480b5b71aafbd028"
   }

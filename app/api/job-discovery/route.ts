@@ -25,10 +25,10 @@ export async function POST(req:Request){try{
    console.warn('job-discovery AI fallback',{status,reason:ai});
   }
  }
- const expanded={...profile,titles:[...new Set([...profile.titles,...titles])]};
+ const expanded={...profile,relatedTitles:[...new Set([...(profile.relatedTitles??[]),...titles])]};
  const suggestions=suggestJobWatches({...expanded,titles:[...new Set([...(profile.titles.slice(0,1)),...titles,...profile.titles])]});
- const employer=suggestions.filter(s=>!s.url.includes('jobbank.gc.ca')&&!s.url.includes('workopolis.com'));
- const boards=suggestions.filter(s=>s.url.includes('workopolis.com'));
+ const employer=suggestions.filter(s=>!s.url.includes('jobbank.gc.ca')&&!s.url.includes('careerbeacon.com'));
+ const boards=suggestions.filter(s=>s.url.includes('careerbeacon.com'));
  const bank=suggestions.filter(s=>s.url.includes('jobbank.gc.ca'));
  const watched=await db.prepare("SELECT name,url FROM watches WHERE owner=? AND category='jobs' AND active=1 AND last_ok IS NOT NULL ORDER BY CASE WHEN json_valid(property_snapshot) THEN json_extract(property_snapshot,'$.structured') ELSE 0 END DESC,last_ok DESC LIMIT 8").bind(owner).all<{name:string;url:string}>();
  const sources=[...new Map([...employer.slice(0,2),...watched.results.filter(s=>!s.url.includes('jobbank.gc.ca')).slice(0,2),...boards.slice(0,2),...bank.slice(0,2)].map(s=>[s.url,{name:s.name,url:s.url}])).values()].slice(0,8);
